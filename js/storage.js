@@ -10,6 +10,10 @@
     "Observation / Naming / Gas Test Error"
   ];
 
+  const STAGE_KEYS = ["terms", "lab", "drill", "writing"];
+  const STAGE_VIEWS = ["terms", "labs", "practice", "writing"];
+  const STAGE_LABELS = ["Concept Vault", "Interactive Chem-Lab", "Precision Drills", "3–4m Explains"];
+
   function createDefaultState() {
     return {
       version: 1,
@@ -23,6 +27,10 @@
       particleTable: {},
       writingDrafts: {},
       ptChallengeScore: 0,
+      labInteractions: {},
+      mockSubmittedDays: {},
+      duelCorrectCount: 0,
+      parentFreeMode: false,
       mistakeLog: []
     };
   }
@@ -55,6 +63,47 @@
 
   function getState() { return state; }
 
+  function getDaySteps(day) {
+    const k = String(day);
+    const dn = Number(day);
+    const raw = state.daySteps[k] || { terms: false, lab: false, drill: false, writing: false };
+    const syllabus = window.ChemApp.SYLLABUS || [];
+    const dayObj = syllabus.find(d => d.day === dn);
+    const dayTerms = (window.ChemApp.TERMS || []).filter(t => t.day === dn);
+    const dayMcqs = (window.ChemApp.MCQS || []).filter(q => q.day === dn);
+
+    let terms = !!raw.terms;
+    if (!terms) {
+      if (dayTerms.length > 0) {
+        terms = dayTerms.every(t => state.termProgress[t.id] && state.termProgress[t.id].status === "mastered");
+      } else {
+        const allT = window.ChemApp.TERMS || [];
+        terms = (allT.length > 0 && allT.every(t => state.termProgress[t.id] && state.termProgress[t.id].status === "mastered")) || (state.duelCorrectCount || 0) >= 3;
+      }
+    }
+
+    const lab = !!raw.lab;
+
+    let drill = !!raw.drill;
+    if (!drill) {
+      if (dayMcqs.length > 0) {
+        drill = dayMcqs.every(q => state.quizResults[q.id] && state.quizResults[q.id].correct);
+      } else {
+        drill = !!(state.mockSubmittedDays && state.mockSubmittedDays[k]);
+      }
+    }
+
+    let writing = !!raw.writing;
+    if (!writing && dayObj && dayObj.writingIds && dn < syllabus.length) {
+      writing = dayObj.writingIds.some(wid => {
+        const d = state.writingDrafts[wid];
+        return d && d.max && (d.score / d.max) >= 0.75;
+      });
+    }
+
+    return { terms, lab, drill, writing };
+  }
+
   function setDayStep(day, key, val) {
     const k = String(day);
     if (!state.daySteps[k]) state.daySteps[k] = { terms: false, lab: false, drill: false, writing: false };
@@ -62,17 +111,76 @@
     saveState();
   }
 
-  function getDaySteps(day) {
-    return state.daySteps[String(day)] || { terms: false, lab: false, drill: false, writing: false };
-  }
-
   function isDayComplete(day) {
     const s = getDaySteps(day);
     return !!(s.terms && s.lab && s.drill && s.writing);
   }
 
+  function getHighestUnlockedDay() {
+    const syllabus = window.ChemApp.SYLLABUS || [];
+    if (state.parentFreeMode) return syllabus.length || 6;
+    let highest = 1;
+    for (let i = 0; i < syllabus.length; i++) {
+      const d = syllabus[i].day;
+      if (isDayComplete(d)) highest = Math.min(syllabus.length, d + 1);
+      else { highest = d; break; }
+    }
+    return highest;
+  }
+
+  function isDayUnlocked(day) { return state.parentFreeMode || Number(day) <= getHighestUnlockedDay(); }
+
+  function isStageUnlocked(day, stageKey) {
+    if (state.parentFreeMode) return true;
+    if (!isDayUnlocked(day)) return false;
+    const idx = STAGE_KEYS.indexOf(stageKey);
+    if (idx <= 0) return true;
+    return !!getDaySteps(day)[STAGE_KEYS[idx - 1]];
+  }
+
+  function isViewUnlocked(viewName) {
+    if (state.parentFreeMode) return true;
+    if (viewName === "dashboard" || viewName === "analytics") return true;
+    const idx = STAGE_VIEWS.indexOf(viewName);
+    if (idx < 0) return true;
+    return isStageUnlocked(state.activeDay, STAGE_KEYS[idx]);
+  }
+
+  function getNextStageForDay(day) {
+    const steps = getDaySteps(day);
+    for (let i = 0; i < STAGE_KEYS.length; i++) {
+      if (!steps[STAGE_KEYS[i]]) return { index: i, key: STAGE_KEYS[i], view: STAGE_VIEWS[i], label: STAGE_LABELS[i] };
+    }
+    return null;
+  }
+
+  function recordLabInteraction(day) {
+    const k = String(day);
+    if (!state.labInteractions) state.labInteractions = {};
+    state.labInteractions[k] = (state.labInteractions[k] || 0) + 1;
+    saveState();
+    return state.labInteractions[k];
+  }
+
+  function getLabInteractions(day) { return (state.labInteractions && state.labInteractions[String(day)]) || 0; }
+
+  function setParentFreeMode(val) {
+    state.parentFreeMode = !!val;
+    if (!state.parentFreeMode) {
+      const hi = getHighestUnlockedDay();
+      if (state.activeDay > hi) state.activeDay = hi;
+    }
+    saveState();
+  }
+
+  function ensureActiveDayValid() {
+    const hi = getHighestUnlockedDay();
+    if (!state.parentFreeMode && state.activeDay > hi) { state.activeDay = hi; saveState(); }
+  }
+
   function recordTermReview(id, quality) {
-    const cur = state.termProgress[id] || { status: "new", hits: 0, misses: 0 };
+    const cur = state.termProgress[id] || { status: "new", hits: 0, misses: 0, lastSeen: 0 };
+    cur.lastSeen = Date.now();
     if (quality === "again") {
       cur.misses += 1; cur.status = "weak";
       const obj = (window.ChemApp.TERMS || []).find(t => t.id === id);
@@ -84,13 +192,13 @@
       resolveMistake("term:" + id);
     }
     state.termProgress[id] = cur;
-    saveState();
+    if (getDaySteps(state.activeDay).terms) setDayStep(state.activeDay, "terms", true);
+    else saveState();
   }
 
   function recordQuizAnswer(qObj, isCorrect, errorTag) {
     const cur = state.quizResults[qObj.id] || { correct: false, attempts: 0, lastErrorTag: "" };
-    cur.attempts += 1;
-    cur.correct = isCorrect;
+    cur.attempts += 1; cur.correct = isCorrect;
     if (!isCorrect) {
       cur.lastErrorTag = errorTag || "Periodic Table Lookup Error";
       logMistake("mcq:" + qObj.id, "Chem MCQ", qObj.q.slice(0, 72) + "…", qObj.topic, cur.lastErrorTag);
@@ -98,7 +206,8 @@
       resolveMistake("mcq:" + qObj.id);
     }
     state.quizResults[qObj.id] = cur;
-    saveState();
+    if (getDaySteps(state.activeDay).drill) setDayStep(state.activeDay, "drill", true);
+    else saveState();
   }
 
   function updateMistakeTag(mistakeId, newTag) {
@@ -130,7 +239,12 @@
       if (p && p.status === "mastered") tMast++;
       else if (p && p.status === "learning") tLearn++;
     });
-    const qOk = mcqs.filter(q => state.quizResults[q.id] && state.quizResults[q.id].correct).length;
+    let qOk = 0, qAtt = 0;
+    mcqs.forEach(q => {
+      const r = state.quizResults[q.id];
+      if (r && r.attempts > 0) qAtt++;
+      if (r && r.correct) qOk++;
+    });
     const wOk = writing.filter(w => {
       const d = state.writingDrafts[w.id];
       return d && d.max && (d.score / d.max) >= 0.75;
@@ -142,9 +256,8 @@
     const pct = Math.round((qS * 0.40 + tS * 0.35 + wS * 0.25) * 100);
 
     return {
-      pct,
-      termMastered: tMast, termTotal: terms.length,
-      mcqCorrect: qOk, mcqTotal: mcqs.length,
+      pct, termMastered: tMast, termTotal: terms.length,
+      mcqCorrect: qOk, mcqAttempted: qAtt, mcqTotal: mcqs.length,
       writingDone: wOk, writingTotal: writing.length,
       unresolvedMistakes: state.mistakeLog.filter(m => !m.resolved).length
     };
@@ -174,18 +287,15 @@
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = "atomforge-progress-" + new Date().toISOString().slice(0, 10) + ".json";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    a.href = url; a.download = "atomforge-progress-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
   }
 
   function importJSON(raw) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
     state = Object.assign(createDefaultState(), parsed);
+    ensureActiveDayValid();
     saveState();
   }
 
@@ -198,23 +308,28 @@
     const tagCounts = {};
     open.forEach(m => { tagCounts[m.errorTag] = (tagCounts[m.errorTag] || 0) + 1; });
     const doneDays = (window.ChemApp.SYLLABUS || []).filter(d => isDayComplete(d.day)).map(d => "Day " + d.day);
+    const hiDay = getHighestUnlockedDay();
+    const curSteps = getDaySteps(state.activeDay);
+    const curDone = STAGE_KEYS.filter(k => curSteps[k]).length;
 
     let lines = [
       "=== AtomForge · Year 8 Chemistry Revision Summary ===",
       "Date: " + new Date().toISOString().slice(0, 10) + " | Study Streak: " + state.streakDays + " day(s)",
-      "Overall Chemistry Readiness: " + r.pct + "%",
+      "Overall Readiness: " + r.pct + "% | Current Unlocked Day: Day " + hiDay + " (Day " + state.activeDay + ": " + curDone + "/4 stages done)",
       "• Key Concepts Mastered: " + r.termMastered + " / " + r.termTotal,
-      "• Precision MCQs Correct: " + r.mcqCorrect + " / " + r.mcqTotal,
+      "• Precision MCQs Correct: " + r.mcqCorrect + " / " + r.mcqTotal + " (" + r.mcqAttempted + " attempted)",
       "• Structured Explanations Completed (≥75%): " + r.writingDone + " / " + r.writingTotal,
       "• Periodic Table Speed Score: " + (state.ptChallengeScore || 0) + " correct",
-      "• Completed Days: " + (doneDays.length ? doneDays.join(", ") : "In progress (Day " + state.activeDay + ")"),
+      "• Completed Days: " + (doneDays.length ? doneDays.join(", ") : "None yet (working on Day " + state.activeDay + ")"),
       "",
       "--- Topic-by-Topic Mastery ---"
     ];
     breakdown.forEach(b => lines.push("• [" + b.unit + "] " + b.label + ": " + b.pct + "% (" + b.hits + "/" + b.total + ")"));
     lines.push("");
     lines.push("--- Active Error Diagnosis (" + open.length + " open items) ---");
-    if (!open.length) lines.push("• Zero unresolved errors — Periodic Table & Reactions mastered!");
+    if (r.mcqAttempted === 0) lines.push("• No MCQ drills attempted yet — complete Stage 3 Precision Drills to reveal gaps!");
+    else if (open.length === 0 && r.pct < 75) lines.push("• No unresolved errors so far — continue progressing through upcoming days!");
+    else if (!open.length) lines.push("• Zero unresolved errors — Periodic Table & Reactions mastered!");
     else {
       Object.keys(tagCounts).forEach(k => lines.push("• " + k + ": " + tagCounts[k]));
       lines.push("Next items to review:");
@@ -238,14 +353,16 @@
   function toast(msg) {
     const el = document.getElementById("app-toast");
     if (!el) return;
-    el.textContent = msg;
-    el.classList.add("show");
+    el.textContent = msg; el.classList.add("show");
     clearTimeout(window.__chemToast);
-    window.__chemToast = setTimeout(() => el.classList.remove("show"), 2600);
+    window.__chemToast = setTimeout(() => el.classList.remove("show"), 2800);
   }
 
   window.ChemApp.Store = {
-    ERROR_TAGS, getState, saveState, setDayStep, getDaySteps, isDayComplete,
+    ERROR_TAGS, STAGE_KEYS, STAGE_VIEWS, STAGE_LABELS,
+    getState, saveState, setDayStep, getDaySteps, isDayComplete,
+    getHighestUnlockedDay, isDayUnlocked, isStageUnlocked, isViewUnlocked, getNextStageForDay,
+    recordLabInteraction, getLabInteractions, setParentFreeMode, ensureActiveDayValid,
     recordTermReview, recordQuizAnswer, updateMistakeTag, logMistake, resolveMistake,
     getOverallReadiness, getTopicBreakdown, exportJSON, importJSON, resetProgress,
     generateParentReportText, speak, toast

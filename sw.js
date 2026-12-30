@@ -1,4 +1,4 @@
-const CACHE_NAME = "atomforge-ks3-chem-v1-en";
+const CACHE_NAME = "atomforge-ks3-chem-v2-guided";
 const ASSETS = [
   "./", "./index.html", "./manifest.json", "./icon.svg", "./css/styles.css",
   "./data/syllabus.js", "./data/periodic.js", "./data/terms.js", "./data/questions.js", "./data/writing.js",

@@ -46,10 +46,23 @@
 
       <div class="card">
         <div class="flex-between mb-2"><div><div class="section-kicker">Targeted Redo Queue</div><h3 style="margin:0;">Active Mistakes (${open.length})</h3></div>${open.length?`<button class="btn btn-sm btn-copper" id="btn-go-pt">Practice Periodic Table Lab →</button>`:""}</div>
-        ${!open.length ? `<div style="text-align:center; padding:20px; color:var(--accent-teal); font-weight:600;">✓ Clean slate! Ready for top marks in Chemistry.</div>` : `
+        ${!open.length ? `<div style="text-align:center; padding:20px; color:var(--accent-teal); font-weight:600;">${r.mcqAttempted === 0 ? '📌 No MCQ drills attempted yet — complete Stage 3 Precision Drills to diagnose gaps!' : (r.pct < 75 ? '✓ Clean slate so far — keep working through your daily stages!' : '✓ Clean slate! Ready for top marks in Chemistry.')}</div>` : `
           <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Source</th><th>Item</th><th>Error Tag</th><th>Action</th></tr></thead><tbody>
             ${open.slice(0,25).map(m => `<tr><td><span class="pill pill-primary" style="font-size:0.7rem;">${esc(m.source)}</span></td><td>${esc(m.title)}</td><td><span class="pill pill-copper" style="font-size:0.72rem;">${esc(m.errorTag)}</span></td><td><button class="btn btn-sm btn-outline" data-res="${esc(m.id)}">Clear ✓</button></td></tr>`).join("")}
           </tbody></table></div>`}
+      </div>
+
+      <div class="card" style="border-left:4px solid var(--accent-amber);">
+        <div class="flex-between">
+          <div>
+            <div class="section-kicker">Parent / Tutor Control</div>
+            <h3 style="margin:0 0 4px;">Sequential Focus Lock (${state.parentFreeMode ? 'Temporarily Unlocked' : 'Active — Guided Mode'})</h3>
+            <div class="text-sm text-muted">Keep ON for students so each day &amp; stage is completed step-by-step in order.</div>
+          </div>
+          <button class="btn btn-sm ${state.parentFreeMode ? 'btn-copper' : 'btn-outline'}" id="btn-toggle-parent-free">
+            ${state.parentFreeMode ? '🔒 Restore Student Lock' : '🔓 Parent Free-Explore Mode'}
+          </button>
+        </div>
       </div>
 
       <div class="card">
@@ -77,6 +90,16 @@
     container.querySelectorAll("[data-res]").forEach(b => b.addEventListener("click", () => { Store.resolveMistake(b.getAttribute("data-res")); renderAnalytics(container); }));
     const gp = document.getElementById("btn-go-pt"); if (gp) gp.addEventListener("click", () => window.ChemApp.navigate("labs", { labId: "periodic_lab" }));
     const rs = document.getElementById("btn-rst"); if (rs) rs.addEventListener("click", () => { if (window.confirm("Reset all AtomForge progress?")) { Store.resetProgress(); renderAnalytics(container); } });
+    const pToggle = document.getElementById("btn-toggle-parent-free");
+    if (pToggle) pToggle.addEventListener("click", () => {
+      if (!state.parentFreeMode) {
+        if (!window.confirm("Parent Preview: temporarily unlock all 6 days & stages for inspection?")) return;
+        Store.setParentFreeMode(true); Store.toast("Parent Free-Explore Mode enabled.");
+      } else {
+        Store.setParentFreeMode(false); Store.toast("Student Guided Lock restored!");
+      }
+      renderAnalytics(container);
+    });
   }
 
   window.ChemApp.Views = window.ChemApp.Views || {};

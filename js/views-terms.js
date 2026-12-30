@@ -1,106 +1,129 @@
 (function () {
   window.ChemApp = window.ChemApp || {};
-  let sub = "deck", df = "day", dIdx = 0, flipped = false, duelIdx = 0, duelStreak = 0, duelAns = null, gQ = "";
+  let sub = "deck", queueDay = null, sessionQueue = [], flipped = false, recallSec = 0, recallTimerId = null;
+  let duelIdx = 0, duelAns = null, gQ = "";
 
   function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function clearRecallTimer() { if (recallTimerId) { clearInterval(recallTimerId); recallTimerId = null; } }
 
-  function getDeck() {
-    const all = window.ChemApp.TERMS || [];
-    const st = window.ChemApp.Store.getState();
-    let list = all.slice();
-    if (df === "day") {
-      if (st.activeDay === 6) list = all.filter(t => !st.termProgress[t.id] || st.termProgress[t.id].status !== "mastered");
-      else {
-        const cur = all.filter(t => t.day === st.activeDay);
-        const weak = all.filter(t => t.day < st.activeDay && st.termProgress[t.id] && st.termProgress[t.id].status === "weak").slice(0, 3);
-        list = weak.concat(cur);
+  function startRecallPause() {
+    clearRecallTimer();
+    recallSec = 3;
+    recallTimerId = setInterval(() => {
+      recallSec = Math.max(0, recallSec - 1);
+      const btn = document.getElementById("btn-cflip");
+      const hint = document.getElementById("chem-recall-hint");
+      if (recallSec === 0) {
+        clearRecallTimer();
+        if (btn) { btn.disabled = false; btn.textContent = "Flip to Check Answer"; }
+        if (hint) hint.textContent = "Ready — tap to check your spoken rule!";
+      } else {
+        if (btn) btn.textContent = `Say exact rule aloud first… (${recallSec}s)`;
       }
-    } else if (df === "weak") {
-      list = all.filter(t => !st.termProgress[t.id] || st.termProgress[t.id].status !== "mastered");
+    }, 1000);
+  }
+
+  function initQueue(day, forceAll) {
+    const terms = window.ChemApp.TERMS || [];
+    const state = window.ChemApp.Store.getState();
+    queueDay = day;
+    let list;
+    if (day === 6) {
+      list = terms.filter(t => !state.termProgress[t.id] || state.termProgress[t.id].status !== "mastered");
+      if (!list.length && forceAll) list = terms.slice(0, 8);
+    } else {
+      const todayAll = terms.filter(t => t.day === day);
+      const pending = todayAll.filter(t => !state.termProgress[t.id] || state.termProgress[t.id].status !== "mastered");
+      const weakPrev = terms.filter(t => t.day < day && state.termProgress[t.id] && state.termProgress[t.id].status === "weak").slice(0, 2);
+      list = forceAll ? todayAll : weakPrev.concat(pending);
     }
-    const rank = { weak: 0, new: 1, learning: 2, mastered: 3 };
-    list.sort((a, b) => rank[(st.termProgress[a.id] && st.termProgress[a.id].status) || "new"] - rank[(st.termProgress[b.id] && st.termProgress[b.id].status) || "new"]);
-    return list;
+    sessionQueue = list.map(t => t.id);
+    flipped = false;
   }
 
   function renderTerms(container, opts) {
     const Store = window.ChemApp.Store;
     const state = Store.getState();
-    if (opts && opts.day) { sub = "deck"; df = "day"; dIdx = 0; flipped = false; }
+    const day = state.activeDay;
+    const dayObj = (window.ChemApp.SYLLABUS || []).find(d => d.day === day) || window.ChemApp.SYLLABUS[0];
 
-    const head = `
-      <div class="section-header">
+    if (opts && opts.day) {
+      sub = (day === 6 && (window.ChemApp.TERMS || []).every(t => state.termProgress[t.id] && state.termProgress[t.id].status === "mastered")) ? "duels" : "deck";
+      initQueue(day, false);
+    } else if (queueDay !== day) {
+      initQueue(day, false);
+    }
+
+    const stageDone = !!Store.getDaySteps(day).terms;
+    const dayTerms = (window.ChemApp.TERMS || []).filter(t => t.day === day);
+    const mastToday = dayTerms.filter(t => state.termProgress[t.id] && state.termProgress[t.id].status === "mastered").length;
+    const cur = sessionQueue[0] ? (window.ChemApp.TERMS || []).find(t => t.id === sessionQueue[0]) : null;
+
+    if (sub === "deck" && cur && !flipped && !recallTimerId && recallSec === 0) startRecallPause();
+    else if (flipped || !cur || sub !== "deck") clearRecallTimer();
+
+    const ribbon = window.ChemApp.renderGuidedRibbon(0, "Active-Recall Concept Vault");
+    const handoff = stageDone ? `
+      <div class="handoff-banner">
         <div>
-          <div class="section-kicker">Core Chemistry Precision · 34 Key Concepts</div>
-          <h2 class="section-title">Concept Vault &amp; Trap Duels</h2>
+          <h3>✓ Stage 1 Complete — Day ${day} Concepts Mastered!</h3>
+          <p>Zero skipped cards! Stage 2 (Interactive Chem-Lab) is now unlocked.</p>
         </div>
-        <div class="segmented">
-          <button class="seg-btn ${sub==='deck'?'active':''}" data-sub="deck">Active Recall Deck</button>
-          <button class="seg-btn ${sub==='duels'?'active':''}" data-sub="duels">⚡ Trap Duels (12)</button>
-          <button class="seg-btn ${sub==='glossary'?'active':''}" data-sub="glossary">Quick Reference</button>
-        </div>
-      </div>
-    `;
+        <button class="btn btn-amber" id="btn-to-stage2">Continue to Stage 2: Chem-Lab →</button>
+      </div>` : "";
 
     let body = "";
     if (sub === "deck") {
-      const deck = getDeck();
-      if (dIdx >= deck.length) dIdx = 0;
-      const cur = deck[dIdx];
-      const prog = cur ? (state.termProgress[cur.id] || { status: "new" }) : null;
-
+      const pct = dayTerms.length ? Math.round((mastToday / dayTerms.length) * 100) : (stageDone ? 100 : 0);
       body = `
         <div class="card">
-          <div class="flex-between mb-2">
-            <div class="flex-wrap">
-              <button class="btn btn-sm ${df==='day'?'btn-primary':'btn-outline'}" data-df="day">Day ${state.activeDay} + Spaced</button>
-              <button class="btn btn-sm ${df==='weak'?'btn-copper':'btn-outline'}" data-df="weak">Unmastered Queue</button>
-              <button class="btn btn-sm ${df==='all'?'btn-primary':'btn-outline'}" data-df="all">All 34</button>
-            </div>
-            <span class="mono text-muted">${deck.length ? (dIdx+1) + " / " + deck.length : "0 / 0"}</span>
+          <div class="flex-between mb-1">
+            <div><span class="pill pill-primary">Day ${day} Focused Queue</span> <span class="text-sm text-muted">Cards needing practice loop back automatically!</span></div>
+            <span class="mono" style="font-weight:700; color:var(--bg-primary);">${dayTerms.length ? `${mastToday} / ${dayTerms.length} Mastered` : `${sessionQueue.length} Remaining`}</span>
           </div>
+          <div class="bar-track mb-2"><div class="bar-fill teal" style="width:${pct}%;"></div></div>
+
           ${cur ? `
             <div class="flashcard-stage">
               <div class="flashcard ${flipped?'flipped':''}" id="chem-fc">
                 <div class="flashcard-face">
                   <div class="flex-between">
                     <span class="pill pill-primary">Day ${cur.day}</span>
-                    <div class="flex-wrap">
-                      <span class="pill ${prog.status==='mastered'?'pill-teal':prog.status==='weak'?'pill-danger':'pill-amber'}">${prog.status}</span>
-                      <button class="btn btn-sm btn-outline" id="btn-cspeak">🔊 Listen</button>
-                    </div>
+                    <div class="flex-wrap"><span class="pill pill-amber mono">${sessionQueue.length} left in queue</span><button class="btn btn-sm btn-outline" id="btn-cspeak">🔊 Listen</button></div>
                   </div>
                   <div style="text-align:center; padding:18px 0;">
-                    <div class="text-muted text-sm" style="text-transform:uppercase; letter-spacing:0.08em;">Recall the exact rule or definition aloud before flipping</div>
+                    <div class="text-muted text-sm" style="text-transform:uppercase; letter-spacing:0.08em;">Speak the exact rule or definition aloud before flipping</div>
                     <div class="term-word">${esc(cur.term)}</div>
                   </div>
-                  <div class="flex-between text-muted text-sm"><span>Tap card to reveal</span><span>Active Recall</span></div>
+                  <div class="flex-between text-muted text-sm">
+                    <span id="chem-recall-hint">${recallSec > 0 ? "Pause & recall key words aloud…" : "Ready — tap to check your spoken rule!"}</span>
+                    <span>Active Recall</span>
+                  </div>
                 </div>
                 <div class="flashcard-face flashcard-back">
-                  <div class="flex-between">
-                    <strong style="color:var(--bg-primary); font-family:var(--font-serif); font-size:1.14rem;">${esc(cur.term)}</strong>
-                    <button class="btn btn-sm btn-outline" id="btn-cspeak2">🔊</button>
-                  </div>
+                  <div class="flex-between"><strong style="color:var(--bg-primary); font-family:var(--font-serif); font-size:1.14rem;">${esc(cur.term)}</strong><button class="btn btn-sm btn-outline" id="btn-cspeak2">🔊</button></div>
                   <div style="margin:10px 0;">
                     <div class="ok-callout mb-2"><strong>✓ Exact Chemistry Rule:</strong> ${esc(cur.def)}</div>
                     <div class="trap-callout"><strong>⚠️ Exam Trap:</strong> ${esc(cur.trap)}</div>
                   </div>
-                  <div class="text-muted text-sm">Rate honestly to update your spaced repetition queue.</div>
+                  <div class="text-muted text-sm">Be honest — tap Needs Practice if anything was fuzzy so it loops back!</div>
                 </div>
               </div>
             </div>
             <div class="flex-wrap" style="justify-content:center; gap:12px;">
-              ${!flipped ? `<button class="btn btn-primary" id="btn-cflip" style="min-width:220px;">Flip to Check Answer</button>` : `
-                <button class="btn btn-copper" data-rate="again">✕ Needs Practice</button>
-                <button class="btn btn-amber" data-rate="hard">◐ Almost There</button>
-                <button class="btn btn-teal" data-rate="good">✓ Mastered</button>`}
+              ${!flipped ? `<button class="btn btn-primary" id="btn-cflip" ${recallSec > 0 ? 'disabled' : ''} style="min-width:250px;">${recallSec > 0 ? `Say exact rule aloud first… (${recallSec}s)` : 'Flip to Check Answer'}</button>` : `
+                <button class="btn btn-copper" data-rate="again">✕ Needs Practice (Loop Back)</button>
+                <button class="btn btn-amber" data-rate="hard">◐ Almost There (Loop Back)</button>
+                <button class="btn btn-teal" data-rate="good">✓ Said It Accurately</button>`}
             </div>
-            <div class="flex-between mt-3" style="border-top:1px solid var(--border-light); padding-top:14px;">
-              <button class="btn btn-sm btn-ghost" id="btn-cprev">← Prev</button>
-              <button class="btn btn-sm btn-outline" id="btn-cmark">✓ Mark Day ${state.activeDay} Concepts Complete</button>
-              <button class="btn btn-sm btn-ghost" id="btn-cnext">Skip →</button>
-            </div>
-          ` : `<div style="text-align:center; padding:30px;"><h3>🎉 Queue completely mastered!</h3><button class="btn btn-primary mt-1" data-df="all">Review All 34 Concepts</button></div>`}
+          ` : `
+            <div style="text-align:center; padding:26px;">
+              <h3>🎉 Day ${day} Concept Queue Cleared!</h3>
+              <div class="flex-wrap mt-2" style="justify-content:center;">
+                <button class="btn btn-outline btn-sm" id="btn-rep-ccards">Review Day ${day} Cards Again</button>
+                <button class="btn btn-primary" id="btn-to-stage2-b">Continue to Stage 2: Chem-Lab →</button>
+              </div>
+            </div>`}
         </div>
       `;
     } else if (sub === "duels") {
@@ -108,64 +131,72 @@
       const d = duels[duelIdx % duels.length];
       body = `
         <div class="card">
-          <div class="flex-between mb-2">
-            <span class="pill pill-copper">Confusable-Pair Precision Duel</span>
-            <div class="flex-wrap"><span class="pill pill-teal mono">Streak: ${duelStreak}</span><span class="mono text-muted">${(duelIdx % duels.length)+1}/${duels.length}</span></div>
-          </div>
-          <h3 style="margin:10px 0 8px;">Which exact Chemistry term matches?</h3>
+          <div class="flex-between mb-2"><span class="pill pill-copper">Confusable-Pair Trap Duel</span><span class="pill pill-teal mono">Solved: ${state.duelCorrectCount || 0}</span></div>
           <div style="background:var(--bg-subtle); padding:16px 18px; border-radius:12px; border-left:4px solid var(--bg-primary); font-weight:500;">"${esc(d.prompt)}"</div>
           <div class="grid-2 mt-2">
             ${d.pair.map((lbl, idx) => {
               let cls = "option-btn";
               if (duelAns !== null) { if (idx === d.ans) cls += " correct"; else if (idx === duelAns) cls += " wrong"; }
-              return `<button class="${cls}" style="justify-content:center; text-align:center; min-height:72px; font-weight:700;" data-dpick="${idx}" ${duelAns!==null?'disabled':''}>${esc(lbl)}</button>`;
+              return `<button class="${cls}" style="justify-content:center; text-align:center; min-height:70px; font-weight:700;" data-dpick="${idx}" ${duelAns!==null?'disabled':''}>${esc(lbl)}</button>`;
             }).join("")}
           </div>
-          ${duelAns !== null ? `
-            <div class="${duelAns===d.ans?'ok-callout':'danger-callout'} mt-2"><strong>${duelAns===d.ans?'✓ Spot-on!':'✕ Careful:'}</strong> ${esc(d.why)}</div>
-            <div class="mt-2" style="text-align:right;"><button class="btn btn-primary" id="btn-nduel">Next Pair →</button></div>` : ""}
+          ${duelAns !== null ? `<div class="${duelAns===d.ans?'ok-callout':'danger-callout'} mt-2"><strong>${duelAns===d.ans?'✓ Spot-on!':'✕ Careful:'}</strong> ${esc(d.why)}</div><div class="mt-2" style="text-align:right;"><button class="btn btn-primary btn-sm" id="btn-nduel">Next Pair →</button></div>` : ""}
         </div>
       `;
     } else {
       const q = gQ.trim().toLowerCase();
-      const filtered = (window.ChemApp.TERMS || []).filter(t => !q || t.term.toLowerCase().includes(q) || t.def.toLowerCase().includes(q) || t.trap.toLowerCase().includes(q));
+      const filtered = (window.ChemApp.TERMS || []).filter(t => (state.parentFreeMode || t.day <= Store.getHighestUnlockedDay()) && (!q || t.term.toLowerCase().includes(q) || t.def.toLowerCase().includes(q)));
       body = `
         <div class="card">
-          <input type="search" id="cg-search" value="${esc(gQ)}" placeholder="Search concepts, Periodic Table rules, gas tests, or traps…" style="width:100%; min-height:42px; padding:8px 14px; border:1.5px solid var(--border-strong); border-radius:10px; margin-bottom:14px;">
-          <div class="grid-2">
-            ${filtered.map(t => `
-              <div style="border:1px solid var(--border-light); border-radius:12px; padding:14px 16px; background:#F9FAFD;">
-                <strong style="color:var(--bg-primary); font-family:var(--font-serif);">${esc(t.term)}</strong>
-                <div class="text-sm mt-1 mb-1">${esc(t.def)}</div>
-                <div class="trap-callout" style="font-size:0.8rem; padding:7px 10px;">⚠️ ${esc(t.trap)}</div>
-              </div>`).join("")}
-          </div>
+          <input type="search" id="cg-search" value="${esc(gQ)}" placeholder="Search unlocked Chemistry concepts…" style="width:100%; min-height:42px; padding:8px 14px; border:1.5px solid var(--border-strong); border-radius:10px; margin-bottom:14px;">
+          <div class="grid-2">${filtered.map(t => `<div style="border:1px solid var(--border-light); border-radius:12px; padding:13px 15px; background:#F9FAFD;"><strong style="color:var(--bg-primary); font-family:var(--font-serif);">${esc(t.term)}</strong><div class="text-sm mt-1 mb-1">${esc(t.def)}</div><div class="trap-callout" style="font-size:0.8rem; padding:6px 9px;">⚠️ ${esc(t.trap)}</div></div>`).join("")}</div>
         </div>
       `;
     }
 
-    container.innerHTML = head + body;
-    container.querySelectorAll("[data-sub]").forEach(b => b.addEventListener("click", () => { sub = b.getAttribute("data-sub"); renderTerms(container); }));
-    container.querySelectorAll("[data-df]").forEach(b => b.addEventListener("click", () => { df = b.getAttribute("data-df"); dIdx = 0; flipped = false; renderTerms(container); }));
-    const fc = document.getElementById("chem-fc");
-    if (fc) fc.addEventListener("click", e => { if (!e.target.closest("button")) { flipped = !flipped; renderTerms(container); } });
-    const fb = document.getElementById("btn-cflip");
-    if (fb) fb.addEventListener("click", () => { flipped = true; renderTerms(container); });
+    container.innerHTML = ribbon + handoff + `
+      <div class="section-header">
+        <div><div class="section-kicker">Stage 1 · Core Chemistry Precision</div><h2 class="section-title">Day ${day} Concept Vault</h2></div>
+        <div class="segmented">
+          <button class="seg-btn ${sub==='deck'?'active':''}" data-sub="deck">Day ${day} Cards</button>
+          <button class="seg-btn ${sub==='duels'?'active':''}" data-sub="duels">⚡ Trap Duels</button>
+          <button class="seg-btn ${sub==='glossary'?'active':''}" data-sub="glossary">Unlocked Reference</button>
+        </div>
+      </div>
+      ${body}
+    `;
 
-    const deck = getDeck(), cur = deck[dIdx];
+    container.querySelectorAll("[data-sub]").forEach(b => b.addEventListener("click", () => { clearRecallTimer(); recallSec = 0; sub = b.getAttribute("data-sub"); renderTerms(container); }));
+    const fc = document.getElementById("chem-fc");
+    if (fc) fc.addEventListener("click", e => {
+      if (e.target.closest("button")) return;
+      if (!flipped && recallSec > 0) { Store.toast("Say the exact rule aloud first!"); return; }
+      flipped = !flipped; renderTerms(container);
+    });
+    const fb = document.getElementById("btn-cflip"); if (fb) fb.addEventListener("click", () => { flipped = true; clearRecallTimer(); renderTerms(container); });
     ["btn-cspeak","btn-cspeak2"].forEach(id => { const b = document.getElementById(id); if (b && cur) b.addEventListener("click", e => { e.stopPropagation(); Store.speak(cur.term); }); });
     container.querySelectorAll("[data-rate]").forEach(b => b.addEventListener("click", () => {
-      if (!cur) return; Store.recordTermReview(cur.id, b.getAttribute("data-rate")); flipped = false; dIdx = (dIdx + 1) % Math.max(1, getDeck().length); renderTerms(container);
+      if (!cur) return;
+      const q = b.getAttribute("data-rate");
+      Store.recordTermReview(cur.id, q);
+      const id = sessionQueue.shift();
+      if (q !== "good") sessionQueue.push(id);
+      flipped = false; recallSec = 0; clearRecallTimer(); renderTerms(container);
     }));
-    const cp = document.getElementById("btn-cprev"); if (cp) cp.addEventListener("click", () => { flipped = false; dIdx = (dIdx - 1 + deck.length) % Math.max(1, deck.length); renderTerms(container); });
-    const cn = document.getElementById("btn-cnext"); if (cn) cn.addEventListener("click", () => { flipped = false; dIdx = (dIdx + 1) % Math.max(1, deck.length); renderTerms(container); });
-    const cm = document.getElementById("btn-cmark"); if (cm) cm.addEventListener("click", () => { Store.setDayStep(state.activeDay, "terms", true); Store.toast("Day " + state.activeDay + " Concepts complete!"); });
+    const rep = document.getElementById("btn-rep-ccards"); if (rep) rep.addEventListener("click", () => { initQueue(day, true); recallSec = 0; renderTerms(container); });
+    ["btn-to-stage2","btn-to-stage2-b"].forEach(id => { const b = document.getElementById(id); if (b) b.addEventListener("click", () => window.ChemApp.navigate("labs", { labId: dayObj.labId })); });
 
     container.querySelectorAll("[data-dpick]").forEach(b => b.addEventListener("click", () => {
       const d = window.ChemApp.DUELS[duelIdx % window.ChemApp.DUELS.length];
       duelAns = Number(b.getAttribute("data-dpick"));
-      if (duelAns === d.ans) { duelStreak++; Store.resolveMistake("duel:" + d.id); }
-      else { duelStreak = 0; Store.logMistake("duel:" + d.id, "Trap Duel", d.pair.join(" vs "), "pt_subatomic", "Periodic Table Lookup Error"); }
+      if (duelAns === d.ans) {
+        state.duelCorrectCount = (state.duelCorrectCount || 0) + 1;
+        Store.resolveMistake("duel:" + d.id);
+        if (day === 6 && state.duelCorrectCount >= 3) Store.setDayStep(6, "terms", true);
+        else Store.saveState();
+      } else {
+        Store.logMistake("duel:" + d.id, "Trap Duel", d.pair.join(" vs "), "pt_subatomic", "Periodic Table Lookup Error");
+      }
       renderTerms(container);
     }));
     const nd = document.getElementById("btn-nduel"); if (nd) nd.addEventListener("click", () => { duelIdx++; duelAns = null; renderTerms(container); });
@@ -175,4 +206,5 @@
 
   window.ChemApp.Views = window.ChemApp.Views || {};
   window.ChemApp.Views.renderTerms = renderTerms;
+  window.ChemApp.clearRecallTimer = clearRecallTimer;
 })();

@@ -38,9 +38,11 @@
   }
 
   function renderLabs(container, opts) {
-    if (opts && opts.labId) activeLab = opts.labId;
     const Store = window.ChemApp.Store;
     const state = Store.getState();
+    const dayObj = (window.ChemApp.SYLLABUS || []).find(d => d.day === state.activeDay) || window.ChemApp.SYLLABUS[0];
+    if (!state.parentFreeMode && dayObj && dayObj.labId) activeLab = dayObj.labId;
+    else if (opts && opts.labId) activeLab = opts.labId;
     const LABS = window.ChemApp.LABS;
     const ELS = window.ChemApp.ELEMENTS;
     const SVGs = window.ChemApp.SVGs;
@@ -403,24 +405,47 @@
       `;
     }
 
+    const interactions = Store.getLabInteractions(state.activeDay);
+    const labDone = !!Store.getDaySteps(state.activeDay).lab;
+    const canFinish = labDone || interactions >= 2 || state.parentFreeMode;
+    const ribbon = window.ChemApp.renderGuidedRibbon(1, "Focused Interactive Chem-Lab");
+    const activeTabObj = tabs.find(t => t.id === activeLab) || tabs[0];
+
     container.innerHTML = `
+      ${ribbon}
       <div class="section-header">
         <div>
-          <div class="section-kicker">Hands-On Deduction, Tables, Gases &amp; Scales</div>
-          <h2 class="section-title">Interactive Chem-Labs</h2>
+          <div class="section-kicker">Stage 2 · Day ${state.activeDay} Assigned Chem-Lab</div>
+          <h2 class="section-title">${activeTabObj.label}</h2>
         </div>
-        <button class="btn btn-sm btn-outline" id="btn-mark-clab">✓ Mark Day ${state.activeDay} Lab Complete</button>
+        <span class="pill ${canFinish ? 'pill-teal' : 'pill-amber'} mono">Hands-on Checks: ${Math.min(interactions, 2)} / 2</span>
       </div>
-      <div class="flex-wrap mb-2">
-        ${tabs.map(t => `<button class="btn btn-sm ${activeLab===t.id?'btn-primary':'btn-outline'}" data-lab="${t.id}">${t.label}</button>`).join("")}
-      </div>
+      ${state.parentFreeMode ? `<div class="flex-wrap mb-2">${tabs.map(t => `<button class="btn btn-sm ${activeLab===t.id?'btn-primary':'btn-outline'}" data-lab="${t.id}">${t.label}</button>`).join("")}</div>` : ""}
       ${body}
+      <div class="${canFinish ? 'handoff-banner' : 'card'}" style="${canFinish ? '' : 'border:1.5px dashed var(--border-strong);'}">
+        <div>
+          <h3 style="margin:0 0 4px;">${canFinish ? '✓ Ready for Stage 3: Precision Drills!' : 'Explore This Chem-Lab to Unlock Stage 3'}</h3>
+          <p style="margin:0; font-size:0.9rem; ${canFinish ? '' : 'color:var(--ink-secondary);'}">
+            ${canFinish ? `Hands-on lab verified! Proceed to Day ${state.activeDay}'s exam drills.` : `Interact with at least 2 tiles, tests, or Check buttons above (${interactions}/2 done) to unlock Stage 3.`}
+          </p>
+        </div>
+        <button class="btn ${canFinish ? 'btn-amber' : 'btn-outline'}" id="btn-finish-lab-stage" ${canFinish ? '' : 'disabled'}>
+          ${labDone ? 'Continue to Stage 3: Drills →' : (canFinish ? 'Complete Lab & Start Stage 3 →' : '🔒 Explore 2 Controls First')}
+        </button>
+      </div>
     `;
 
     // Bindings
     container.querySelectorAll("[data-lab]").forEach(b => b.addEventListener("click", () => { activeLab = b.getAttribute("data-lab"); renderLabs(container); }));
-    const ml = document.getElementById("btn-mark-clab");
-    if (ml) ml.addEventListener("click", () => { Store.setDayStep(state.activeDay, "lab", true); Store.toast("Day " + state.activeDay + " Chem-Lab complete!"); });
+    const finLab = document.getElementById("btn-finish-lab-stage");
+    if (finLab) finLab.addEventListener("click", () => {
+      Store.setDayStep(state.activeDay, "lab", true);
+      Store.toast("Stage 2 complete — Stage 3 unlocked!");
+      window.ChemApp.navigate("practice", state.activeDay === 6 ? { mode: "mock" } : { mode: "mcq", filterDay: state.activeDay });
+    });
+    container.querySelectorAll("[data-ptz],#btn-chk-ptq,#btn-chk-ptable,#btn-chk-ar,[data-pdi],[data-pdg],[data-npick],[data-eqr],[data-gi],#btn-run-gas,[data-mc],#btn-chk-mcalc,#btn-chk-scales").forEach(el => {
+      el.addEventListener("click", () => { Store.recordLabInteraction(state.activeDay); }, true);
+    });
 
     container.querySelectorAll("[data-ptz]").forEach(b => b.addEventListener("click", () => { selZ = Number(b.getAttribute("data-ptz")); renderLabs(container); }));
     const chkPtq = document.getElementById("btn-chk-ptq");
