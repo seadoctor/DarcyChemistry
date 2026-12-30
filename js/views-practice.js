@@ -1,13 +1,11 @@
 (function () {
   window.ChemApp = window.ChemApp || {};
-  let qOpenedId = null, qOpenedAt = 0, qPaceId = null;
-  function clearQPace() { if (qPaceId) { clearInterval(qPaceId); qPaceId = null; } }
-  let mode = "mcq", queueDay = null, mcqQueue = [], ans = null;
+  let mode = "mcq", queueDay = null, mcqQueue = [], ans = null, qShownAt = Date.now();
   let cIdx = 0, cChk = false, cSel = {};
   let mQ = [], mAns = {}, mSub = false, mSec = 0, mTid = null;
 
   function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
-  function clearT() { clearQPace(); window.ChemApp.currentActiveMcqId = null; if (mTid) { clearInterval(mTid); mTid = null; } }
+  function clearT() { if (mTid) { clearInterval(mTid); mTid = null; } }
   function fmt(s) { return String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); }
   function shuf(arr) { const a = arr.slice(); for (let i=a.length-1; i>0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 
@@ -17,7 +15,7 @@
     const today = (window.ChemApp.MCQS || []).filter(q => q.day === day);
     const pending = today.filter(q => !(state.quizResults[q.id] && state.quizResults[q.id].correct));
     mcqQueue = (allIn ? today : pending).map(q => q.id);
-    ans = null;
+    ans = null; qShownAt = Date.now();
   }
 
   function startMock(container) {
@@ -36,8 +34,7 @@
     clearT(); mSub = true;
     const Store = window.ChemApp.Store;
     const state = Store.getState();
-    mQ.forEach(q => clearQPace(); if (qOpenedAt) Store.recordMcqTiming(q.id, Math.round((Date.now() - qOpenedAt) / 1000)); qOpenedId = null;
-      Store.recordQuizAnswer(q, mAns[q.id] === q.ans, mAns[q.id] === q.ans ? "" : "Periodic Table Lookup Error"));
+    mQ.forEach(q => Store.recordQuizAnswer(q, mAns[q.id] === q.ans, mAns[q.id] === q.ans ? "" : "Periodic Table Lookup Error"));
     if (!state.mockSubmittedDays) state.mockSubmittedDays = {};
     state.mockSubmittedDays[String(state.activeDay)] = true;
     if (state.activeDay === 6) Store.setDayStep(6, "drill", true);
@@ -76,17 +73,6 @@
       const q = mcqQueue[0] ? (window.ChemApp.MCQS || []).find(x => x.id === mcqQueue[0]) : null;
       const curTag = (q && state.quizResults[q.id] && state.quizResults[q.id].lastErrorTag) || Store.ERROR_TAGS[0];
       const letters = ["A","B","C","D"];
-      clearQPace();
-      if (q && ans === null) {
-        window.ChemApp.currentActiveMcqId = q.id;
-        if (qOpenedId !== q.id) { qOpenedId = q.id; qOpenedAt = Date.now(); }
-        qPaceId = setInterval(() => {
-          const el = document.getElementById("mcq-pace-chip");
-          if (el) el.textContent = "⏱ " + Math.round((Date.now() - qOpenedAt) / 1000) + "s · Closed-Book";
-        }, 1000);
-      } else {
-        window.ChemApp.currentActiveMcqId = null;
-      }
       const pct = dayMcqs.length ? Math.round((dayOk / dayMcqs.length) * 100) : 100;
       body = `
         <div class="card">
@@ -96,7 +82,7 @@
           </div>
           <div class="bar-track mb-2"><div class="bar-fill teal" style="width:${pct}%;"></div></div>
           ${q ? `
-            <div class="flex-between mb-1"><span class="pill pill-primary">Day ${q.day}</span><span class="pill pill-amber mono" id="mcq-pace-chip">⏱ 0s · Closed-Book</span></div>
+            <span class="pill pill-primary mb-1">Day ${q.day}</span>
             <h3 style="font-size:1.16rem; line-height:1.42; margin:8px 0 12px;">${esc(q.q)}</h3>
             <div class="option-list">
               ${q.options.map((op, i) => {
@@ -186,7 +172,7 @@
     container.querySelectorAll("[data-ans]").forEach(b => b.addEventListener("click", () => {
       const q = (window.ChemApp.MCQS || []).find(x => x.id === mcqQueue[0]); if (!q) return;
       ans = Number(b.getAttribute("data-ans"));
-      Store.recordQuizAnswer(q, ans === q.ans, ans === q.ans ? "" : Store.ERROR_TAGS[0]);
+      Store.recordQuizAnswer(q, ans === q.ans, ans === q.ans ? "" : Store.ERROR_TAGS[0], Date.now() - qShownAt);
       renderPractice(container);
     }));
     container.querySelectorAll("[data-et]").forEach(b => b.addEventListener("click", () => {
@@ -198,7 +184,7 @@
       const q = (window.ChemApp.MCQS || []).find(x => x.id === mcqQueue[0]);
       const id = mcqQueue.shift();
       if (q && ans !== q.ans) mcqQueue.push(id);
-      ans = null; renderPractice(container);
+      ans = null; qShownAt = Date.now(); renderPractice(container);
     });
     const rep = document.getElementById("btn-rep-q"); if (rep) rep.addEventListener("click", () => { initQ(day, true); renderPractice(container); });
     ["btn-to-stage4","btn-to-stage4-b"].forEach(id => { const b = document.getElementById(id); if (b) b.addEventListener("click", () => window.ChemApp.navigate("writing", { promptId: dayObj.writingIds[0] })); });

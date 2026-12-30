@@ -31,13 +31,12 @@
       mockSubmittedDays: {},
       duelCorrectCount: 0,
       parentFreeMode: false,
-      focusStats: {
+      focusTelemetry: {
         appSwitches: 0,
         awaySeconds: 0,
         pasteAttempts: 0,
         fastCards: 0,
-        mcqTimings: {},
-        dayFocus: {}
+        cleanClosedBookStages: 0
       },
       mistakeLog: []
     };
@@ -49,7 +48,10 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultState();
-      return Object.assign(createDefaultState(), JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      const merged = Object.assign(createDefaultState(), parsed);
+      merged.focusTelemetry = Object.assign(createDefaultState().focusTelemetry, parsed.focusTelemetry || {});
+      return merged;
     } catch (e) {
       return createDefaultState();
     }
@@ -69,91 +71,32 @@
     if (window.ChemApp.updateGlobalChrome) window.ChemApp.updateGlobalChrome();
   }
 
-  ensureFocusStats();
+  function getState() { return state; }
 
-  function getState() { ensureFocusStats(); return state; }
-  function ensureFocusStats() {
-    const def = { appSwitches: 0, awaySeconds: 0, pasteAttempts: 0, fastCards: 0, mcqTimings: {}, dayFocus: {} };
-    if (!state.focusStats || typeof state.focusStats !== "object") {
-      state.focusStats = def;
-    } else {
-      state.focusStats = Object.assign(def, state.focusStats);
-      if (!state.focusStats.mcqTimings || typeof state.focusStats.mcqTimings !== "object") state.focusStats.mcqTimings = {};
-      if (!state.focusStats.dayFocus || typeof state.focusStats.dayFocus !== "object") state.focusStats.dayFocus = {};
-    }
-  }
-
-  function ensureDayFocus(day) {
-    ensureFocusStats();
-    const k = String(day);
-    if (!state.focusStats.dayFocus[k]) {
-      state.focusStats.dayFocus[k] = { switches: 0, awaySec: 0, pastes: 0, fastCards: 0 };
-    }
-    return state.focusStats.dayFocus[k];
-  }
-
-  function recordAppSwitch(day, stageName, awaySec, qId) {
-    if (state.parentFreeMode) return;
-    ensureFocusStats();
-    const sec = Math.max(1, Math.round(awaySec || 1));
-    state.focusStats.appSwitches += 1;
-    state.focusStats.awaySeconds += sec;
-    const df = ensureDayFocus(day);
-    df.switches += 1;
-    df.awaySec += sec;
-    if (qId) {
-      const cur = state.focusStats.mcqTimings[qId] || { sec: 0, switches: 0 };
-      cur.switches += 1;
-      state.focusStats.mcqTimings[qId] = cur;
-    }
+  function recordFocusSwitch(awaySec) {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    state.focusTelemetry.appSwitches = (state.focusTelemetry.appSwitches || 0) + 1;
+    state.focusTelemetry.awaySeconds = (state.focusTelemetry.awaySeconds || 0) + Math.max(0, Math.round(awaySec || 0));
     saveState();
   }
 
-  function recordPasteBlock(day) {
-    if (state.parentFreeMode) return;
-    ensureFocusStats();
-    state.focusStats.pasteAttempts += 1;
-    ensureDayFocus(day).pastes += 1;
+  function recordPasteAttempt() {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    state.focusTelemetry.pasteAttempts = (state.focusTelemetry.pasteAttempts || 0) + 1;
     saveState();
   }
 
-  function recordFastCard(day) {
-    if (state.parentFreeMode) return;
-    ensureFocusStats();
-    state.focusStats.fastCards += 1;
-    ensureDayFocus(day).fastCards += 1;
+  function recordFastCard() {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    state.focusTelemetry.fastCards = (state.focusTelemetry.fastCards || 0) + 1;
     saveState();
   }
 
-  function recordMcqTiming(qId, sec) {
-    if (!qId) return;
-    ensureFocusStats();
-    const cur = state.focusStats.mcqTimings[qId] || { sec: 0, switches: 0 };
-    cur.sec = Math.max(1, Math.round(sec || 1));
-    state.focusStats.mcqTimings[qId] = cur;
+  function recordCleanClosedBook() {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    state.focusTelemetry.cleanClosedBookStages = (state.focusTelemetry.cleanClosedBookStages || 0) + 1;
     saveState();
   }
-
-  function getClosedBookSummary(dayOpt) {
-    ensureFocusStats();
-    const fs = state.focusStats;
-    const timings = Object.values(fs.mcqTimings || {}).map(x => x.sec).filter(n => n > 0);
-    const avgMcqSec = timings.length ? Math.round(timings.reduce((a, b) => a + b, 0) / timings.length) : 0;
-    const dayKey = dayOpt !== undefined ? String(dayOpt) : String(state.activeDay);
-    const dayObj = (fs.dayFocus && fs.dayFocus[dayKey]) || { switches: 0, awaySec: 0, pastes: 0, fastCards: 0 };
-    return {
-      appSwitches: fs.appSwitches || 0,
-      awaySeconds: fs.awaySeconds || 0,
-      pasteAttempts: fs.pasteAttempts || 0,
-      fastCards: fs.fastCards || 0,
-      avgMcqSec,
-      daySwitches: dayObj.switches || 0,
-      dayAwaySec: dayObj.awaySec || 0,
-      dayPastes: dayObj.pastes || 0,
-      dayFastCards: dayObj.fastCards || 0
-    };
-  }
-
 
   function getDaySteps(day) {
     const k = String(day);
@@ -270,9 +213,12 @@
     if (!state.parentFreeMode && state.activeDay > hi) { state.activeDay = hi; saveState(); }
   }
 
-  function recordTermReview(id, quality) {
+  function recordTermReview(id, quality, elapsedMs) {
     const cur = state.termProgress[id] || { status: "new", hits: 0, misses: 0, lastSeen: 0 };
     cur.lastSeen = Date.now();
+    if (quality === "good" && typeof elapsedMs === "number" && elapsedMs < 6000) {
+      recordFastCard();
+    }
     if (quality === "again") {
       cur.misses += 1; cur.status = "weak";
       const obj = (window.ChemApp.TERMS || []).find(t => t.id === id);
@@ -288,9 +234,10 @@
     else saveState();
   }
 
-  function recordQuizAnswer(qObj, isCorrect, errorTag) {
+  function recordQuizAnswer(qObj, isCorrect, errorTag, elapsedMs) {
     const cur = state.quizResults[qObj.id] || { correct: false, attempts: 0, lastErrorTag: "" };
     cur.attempts += 1; cur.correct = isCorrect;
+    if (typeof elapsedMs === "number") cur.lastSec = Math.round(elapsedMs / 1000);
     if (!isCorrect) {
       cur.lastErrorTag = errorTag || "Periodic Table Lookup Error";
       logMistake("mcq:" + qObj.id, "Chem MCQ", qObj.q.slice(0, 72) + "…", qObj.topic, cur.lastErrorTag);
@@ -387,7 +334,7 @@
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
     state = Object.assign(createDefaultState(), parsed);
-    ensureFocusStats();
+    state.focusTelemetry = Object.assign(createDefaultState().focusTelemetry, parsed.focusTelemetry || {});
     ensureActiveDayValid();
     saveState();
   }
@@ -404,6 +351,7 @@
     const hiDay = getHighestUnlockedDay();
     const curSteps = getDaySteps(state.activeDay);
     const curDone = STAGE_KEYS.filter(k => curSteps[k]).length;
+    const ft = state.focusTelemetry || { appSwitches: 0, awaySeconds: 0, pasteAttempts: 0, fastCards: 0, cleanClosedBookStages: 0 };
 
     let lines = [
       "=== AtomForge · Year 8 Chemistry Revision Summary ===",
@@ -413,6 +361,7 @@
       "• Precision MCQs Correct: " + r.mcqCorrect + " / " + r.mcqTotal + " (" + r.mcqAttempted + " attempted)",
       "• Structured Explanations Completed (≥75%): " + r.writingDone + " / " + r.writingTotal,
       "• Periodic Table Speed Score: " + (state.ptChallengeScore || 0) + " correct",
+      "• Closed-Book Focus: " + (ft.appSwitches || 0) + " app switch(es) (" + (ft.awaySeconds || 0) + "s away) | Paste blocked: " + (ft.pasteAttempts || 0) + " | Fast cards (<6s): " + (ft.fastCards || 0),
       "• Completed Days: " + (doneDays.length ? doneDays.join(", ") : "None yet (working on Day " + state.activeDay + ")"),
       "",
       "--- Topic-by-Topic Mastery ---"
@@ -427,16 +376,6 @@
       Object.keys(tagCounts).forEach(k => lines.push("• " + k + ": " + tagCounts[k]));
       lines.push("Next items to review:");
       open.slice(0, 5).forEach((m, i) => lines.push("  " + (i + 1) + ". [" + m.errorTag + "] " + m.title));
-    }
-    const cb = getClosedBookSummary();
-    lines.push("");
-    lines.push("--- Closed-Book Focus & Study Habits ---");
-    lines.push("• Stage 3–4 App Switches: " + cb.appSwitches + " (" + cb.awaySeconds + "s away) | Paste Blocked: " + cb.pasteAttempts);
-    lines.push("• Fast Flashcards (<6s): " + cb.fastCards + (cb.avgMcqSec ? " | Avg MCQ Time: " + cb.avgMcqSec + "s" : ""));
-    if (cb.appSwitches === 0 && cb.pasteAttempts === 0) {
-      lines.push("• Integrity Status: Verified Closed-Book Focus (zero switches during Drills & Writing)!");
-    } else {
-      lines.push("• Integrity Note: Switched out during Drills/Writing " + cb.appSwitches + " time(s) — recommend Guided Access on mock days.");
     }
     return lines.join("\n");
   }
@@ -465,7 +404,8 @@
     ERROR_TAGS, STAGE_KEYS, STAGE_VIEWS, STAGE_LABELS,
     getState, saveState, setDayStep, getDaySteps, isDayComplete,
     getHighestUnlockedDay, isDayUnlocked, isStageUnlocked, isViewUnlocked, getNextStageForDay,
-    recordLabInteraction, getLabInteractions, recordAppSwitch, recordPasteBlock, recordFastCard, recordMcqTiming, getClosedBookSummary, setParentFreeMode, ensureActiveDayValid,
+    recordLabInteraction, getLabInteractions, setParentFreeMode, ensureActiveDayValid,
+    recordFocusSwitch, recordPasteAttempt, recordFastCard, recordCleanClosedBook,
     recordTermReview, recordQuizAnswer, updateMistakeTag, logMistake, resolveMistake,
     getOverallReadiness, getTopicBreakdown, exportJSON, importJSON, resetProgress,
     generateParentReportText, speak, toast
