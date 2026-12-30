@@ -1,10 +1,29 @@
 (function () {
   window.ChemApp = window.ChemApp || {};
-  let sub = "deck", queueDay = null, sessionQueue = [], flipped = false, recallSec = 0, recallTimerId = null;
+  let sub = "deck", queueDay = null, sessionQueue = [], flipped = false, recallSec = 0, recallTimerId = null, backSec = 0, backTimerId = null, cardOpenedAt = 0, cardOpenedId = null;
   let duelIdx = 0, duelAns = null, gQ = "";
 
   function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
-  function clearRecallTimer() { if (recallTimerId) { clearInterval(recallTimerId); recallTimerId = null; } }
+  function clearRecallTimer() {
+    if (recallTimerId) { clearInterval(recallTimerId); recallTimerId = null; }
+    if (backTimerId) { clearInterval(backTimerId); backTimerId = null; }
+  }
+  function startBackPause() {
+    if (backTimerId) { clearInterval(backTimerId); backTimerId = null; }
+    backSec = 2;
+    backTimerId = setInterval(() => {
+      backSec = Math.max(0, backSec - 1);
+      const btns = document.querySelectorAll("[data-rate]");
+      const hint = document.getElementById("chem-back-hint");
+      if (backSec === 0) {
+        clearInterval(backTimerId); backTimerId = null;
+        btns.forEach(b => b.disabled = false);
+        if (hint) hint.textContent = "Honest check complete — rate how accurately you recalled it:";
+      } else {
+        if (hint) hint.textContent = `Read the Exact Chemistry Rule & Exam Trap carefully… (${backSec}s)`;
+      }
+    }, 1000);
+  }
 
   function startRecallPause() {
     clearRecallTimer();
@@ -59,8 +78,12 @@
     const mastToday = dayTerms.filter(t => state.termProgress[t.id] && state.termProgress[t.id].status === "mastered").length;
     const cur = sessionQueue[0] ? (window.ChemApp.TERMS || []).find(t => t.id === sessionQueue[0]) : null;
 
-    if (sub === "deck" && cur && !flipped && !recallTimerId && recallSec === 0) startRecallPause();
-    else if (flipped || !cur || sub !== "deck") clearRecallTimer();
+    if (sub === "deck" && cur) {
+      if (cardOpenedId !== cur.id) { cardOpenedId = cur.id; cardOpenedAt = Date.now(); }
+      if (!flipped && !recallTimerId && recallSec === 0) startRecallPause();
+    } else {
+      clearRecallTimer();
+    }
 
     const ribbon = window.ChemApp.renderGuidedRibbon(0, "Active-Recall Concept Vault");
     const handoff = stageDone ? `
@@ -82,6 +105,9 @@
             <span class="mono" style="font-weight:700; color:var(--bg-primary);">${dayTerms.length ? `${mastToday} / ${dayTerms.length} Mastered` : `${sessionQueue.length} Remaining`}</span>
           </div>
           <div class="bar-track mb-2"><div class="bar-fill teal" style="width:${pct}%;"></div></div>
+          <div class="reassure-strip">
+            <span>💡 <strong>No need to screenshot!</strong> Use Unlocked Reference anytime between stages — train active recall here.</span>
+          </div>
 
           ${cur ? `
             <div class="flashcard-stage">
@@ -112,9 +138,10 @@
             </div>
             <div class="flex-wrap" style="justify-content:center; gap:12px;">
               ${!flipped ? `<button class="btn btn-primary" id="btn-cflip" ${recallSec > 0 ? 'disabled' : ''} style="min-width:250px;">${recallSec > 0 ? `Say exact rule aloud first… (${recallSec}s)` : 'Flip to Check Answer'}</button>` : `
-                <button class="btn btn-copper" data-rate="again">✕ Needs Practice (Loop Back)</button>
-                <button class="btn btn-amber" data-rate="hard">◐ Almost There (Loop Back)</button>
-                <button class="btn btn-teal" data-rate="good">✓ Said It Accurately</button>`}
+                <div style="width:100%; text-align:center; font-size:0.82rem; font-weight:600; color:var(--ink-secondary); margin-bottom:2px;" id="chem-back-hint">${backSec > 0 ? `Read the Exact Chemistry Rule & Exam Trap carefully… (${backSec}s)` : 'Honest check complete — rate how accurately you recalled it:'}</div>
+                <button class="btn btn-copper" data-rate="again" ${backSec > 0 ? 'disabled' : ''}>✕ Needs Practice (Loop Back)</button>
+                <button class="btn btn-amber" data-rate="hard" ${backSec > 0 ? 'disabled' : ''}>◐ Almost There (Loop Back)</button>
+                <button class="btn btn-teal" data-rate="good" ${backSec > 0 ? 'disabled' : ''}>✓ Said It Accurately</button>`}
             </div>
           ` : `
             <div style="text-align:center; padding:26px;">
@@ -171,13 +198,17 @@
     if (fc) fc.addEventListener("click", e => {
       if (e.target.closest("button")) return;
       if (!flipped && recallSec > 0) { Store.toast("Say the exact rule aloud first!"); return; }
-      flipped = !flipped; renderTerms(container);
+      flipped = !flipped; clearRecallTimer(); if (flipped) startBackPause(); renderTerms(container);
     });
-    const fb = document.getElementById("btn-cflip"); if (fb) fb.addEventListener("click", () => { flipped = true; clearRecallTimer(); renderTerms(container); });
+    const fb = document.getElementById("btn-cflip"); if (fb) fb.addEventListener("click", () => { flipped = true; clearRecallTimer(); startBackPause(); renderTerms(container); });
     ["btn-cspeak","btn-cspeak2"].forEach(id => { const b = document.getElementById(id); if (b && cur) b.addEventListener("click", e => { e.stopPropagation(); Store.speak(cur.term); }); });
     container.querySelectorAll("[data-rate]").forEach(b => b.addEventListener("click", () => {
       if (!cur) return;
       const q = b.getAttribute("data-rate");
+      if (q === "good" && cardOpenedAt && (Date.now() - cardOpenedAt) < 6000) {
+        Store.recordFastCard(day);
+      }
+      cardOpenedId = null; backSec = 0;
       Store.recordTermReview(cur.id, q);
       const id = sessionQueue.shift();
       if (q !== "good") sessionQueue.push(id);

@@ -19,6 +19,12 @@
           <span class="mono" style="font-size:0.78rem; color:#FFD9B0; font-weight:700;">DAY ${state.activeDay} · STAGE ${stageIdx + 1} OF 4</span>
           <strong style="margin-left:8px; font-size:0.95rem;">${stageTitle}</strong>
         </div>
+        ${stageIdx >= 2 ? (() => {
+          const cb = Store.getClosedBookSummary(state.activeDay);
+          return cb.daySwitches === 0
+            ? `<span class="focus-pill" id="live-focus-pill">🛡️ Closed-Book Focus</span>`
+            : `<span class="focus-pill warn" id="live-focus-pill">⚠️ App Switched ×${cb.daySwitches}</span>`;
+        })() : ""}
         <div class="ribbon-dots">
           ${keys.map((k, i) => {
             const done = !!steps[k];
@@ -92,6 +98,45 @@
     updateGlobalChrome();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
+
+
+  // v2.2 Closed-Book Focus Monitor (active on Stage 3 Drills & Stage 4 Writing)
+  let awayStartTs = null;
+  function markAway() {
+    const Store = window.ChemApp.Store;
+    if (!Store) return;
+    const st = Store.getState();
+    if (st.parentFreeMode) return;
+    if (curView !== "practice" && curView !== "writing") return;
+    if (awayStartTs === null) awayStartTs = Date.now();
+  }
+  function markReturned() {
+    if (awayStartTs === null) return;
+    const Store = window.ChemApp.Store;
+    const elapsedSec = Math.max(1, Math.round((Date.now() - awayStartTs) / 1000));
+    awayStartTs = null;
+    if (!Store) return;
+    const st = Store.getState();
+    if (st.parentFreeMode) return;
+    if (curView !== "practice" && curView !== "writing") return;
+    // Ignore tiny accidental <1s OS flickers (e.g. control centre edge swipe <1s)
+    if (elapsedSec >= 1) {
+      Store.recordAppSwitch(st.activeDay, curView, elapsedSec, window.ChemApp.currentActiveMcqId || null);
+      const pill = document.getElementById("live-focus-pill");
+      if (pill) {
+        const cb = Store.getClosedBookSummary(st.activeDay);
+        pill.className = "focus-pill warn";
+        pill.textContent = "⚠️ App Switched ×" + cb.daySwitches;
+      }
+      Store.toast("Welcome back! Tip: Stay inside the app during Drills & Writing to keep your 🛡️ Closed-Book Focus badge.");
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) markAway();
+    else markReturned();
+  });
+  window.addEventListener("blur", markAway);
+  window.addEventListener("focus", markReturned);
 
   function init() {
     window.ChemApp.Store.ensureActiveDayValid();
