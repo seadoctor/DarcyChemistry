@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>AtomForge · Year 8 Chemistry Mastery Studio</title>
+  <meta name="description" content="6-Day KS3 Year 8 Chemistry Interactive Revision Studio covering Periodic Table, Atomic Structure & Chemical Reactions.">
+  <meta name="theme-color" content="#1A264B">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AtomForge">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <header class="mobile-topbar">
+    <div style="display:flex; align-items:center; gap:10px;">
+      <img src="./icon.svg" alt="AtomForge" style="width:30px; height:30px; border-radius:8px;">
+      <div>
+        <div style="font-family:var(--font-serif); font-weight:700; font-size:1.05rem; line-height:1.1;">AtomForge</div>
+        <div style="font-size:0.68rem; color:#9BB4DE; letter-spacing:0.06em;">YEAR 8 CHEMISTRY</div>
+      </div>
+    </div>
+    <span class="pill pill-amber mono" id="mob-readiness-pct">0%</span>
+  </header>
+
+  <div class="app-shell">
+    <aside class="side-rail" aria-label="Primary Navigation">
+      <div class="brand-lockup">
+        <img src="./icon.svg" alt="AtomForge Logo" class="brand-logo">
+        <div>
+          <div class="brand-title">AtomForge</div>
+          <div class="brand-sub">Year 8 Chem Studio</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-nav="dashboard"><span class="nav-icon">⚛️</span><span>6-Day Sprint</span><span class="nav-badge">Plan</span></button>
+        <button class="nav-btn" data-nav="terms"><span class="nav-icon">🗂️</span><span>Concept Vault</span><span class="nav-badge">34+</span></button>
+        <button class="nav-btn" data-nav="labs"><span class="nav-icon">🧪</span><span>Interactive Labs</span><span class="nav-badge">5</span></button>
+        <button class="nav-btn" data-nav="practice"><span class="nav-icon">🎯</span><span>Precision Drills</span><span class="nav-badge">36+</span></button>
+        <button class="nav-btn" data-nav="writing"><span class="nav-icon">✍️</span><span>3–4m Explains</span><span class="nav-badge">8</span></button>
+        <button class="nav-btn" data-nav="analytics"><span class="nav-icon">📊</span><span>Diagnostic Hub</span><span class="nav-badge" id="nav-badge-mistakes">0</span></button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="rail-stat-row"><span>Chemistry Readiness</span><strong class="mono" id="rail-readiness-pct" style="color:#FFD9B0;">0%</strong></div>
+        <div class="rail-progress-bar"><div class="rail-progress-fill" id="rail-readiness-fill" style="width:0%;"></div></div>
+        <div class="rail-stat-row" style="padding-top:4px;"><span>Study Streak</span><strong class="mono" id="rail-streak-days" style="color:#38BDF8;">1 day</strong></div>
+      </div>
+    </aside>
+
+    <main class="main-stage" id="main-stage" aria-live="polite"></main>
+  </div>
+
+  <nav class="bottom-tabbar" aria-label="Mobile Navigation">
+    <button class="tab-btn active" data-nav="dashboard"><span class="tab-ic">⚛️</span><span>Plan</span></button>
+    <button class="tab-btn" data-nav="terms"><span class="tab-ic">🗂️</span><span>Vault</span></button>
+    <button class="tab-btn" data-nav="labs"><span class="tab-ic">🧪</span><span>Labs</span></button>
+    <button class="tab-btn" data-nav="practice"><span class="tab-ic">🎯</span><span>Drills</span></button>
+    <button class="tab-btn" data-nav="writing"><span class="tab-ic">✍️</span><span>Write</span></button>
+    <button class="tab-btn" data-nav="analytics"><span class="tab-ic">📊</span><span>Stats</span></button>
+  </nav>
+
+  <div class="toast" id="app-toast" role="status"></div>
+
+  <script src="./data/syllabus.js"></script>
+  <script src="./data/periodic.js"></script>
+  <script src="./data/terms.js"></script>
+  <script src="./data/questions.js"></script>
+  <script src="./data/writing.js"></script>
+
+  <script src="./js/storage.js"></script>
+  <script src="./js/svgs.js"></script>
+  <script src="./js/views-dashboard.js"></script>
+  <script src="./js/views-terms.js"></script>
+  <script src="./js/views-labs.js"></script>
+  <script src="./js/views-practice.js"></script>
+  <script src="./js/views-writing.js"></script>
+  <script src="./js/views-analytics.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
