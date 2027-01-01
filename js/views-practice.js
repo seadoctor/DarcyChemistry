@@ -1,13 +1,40 @@
 (function () {
   window.ChemApp = window.ChemApp || {};
   let mode = "mcq", queueDay = null, mcqQueue = [], ans = null, qShownAt = Date.now();
+  let optionOrders = {}, readPauseSec = 0, readPauseTid = null;
   let cIdx = 0, cChk = false, cSel = {};
   let mQ = [], mAns = {}, mSub = false, mSec = 0, mTid = null;
 
   function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
-  function clearT() { if (mTid) { clearInterval(mTid); mTid = null; } }
+  function clearReadPause() { if (readPauseTid) { clearInterval(readPauseTid); readPauseTid = null; } }
+  function clearT() { clearReadPause(); if (mTid) { clearInterval(mTid); mTid = null; } }
   function fmt(s) { return String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); }
   function shuf(arr) { const a = arr.slice(); for (let i=a.length-1; i>0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+
+  function getOptionOrder(q) {
+    if (!optionOrders[q.id] || optionOrders[q.id].length !== q.options.length) {
+      optionOrders[q.id] = shuf(q.options.map((_, i) => i));
+    }
+    return optionOrders[q.id];
+  }
+
+  function startReadPause() {
+    clearReadPause();
+    qShownAt = Date.now();
+    readPauseSec = 3;
+    readPauseTid = setInterval(() => {
+      readPauseSec = Math.max(0, readPauseSec - 1);
+      const banner = document.getElementById("mcq-read-banner");
+      const btns = document.querySelectorAll("[data-ans]");
+      if (readPauseSec === 0) {
+        clearReadPause();
+        if (banner) banner.style.display = "none";
+        btns.forEach(b => { b.disabled = false; });
+      } else {
+        if (banner) banner.innerHTML = `<span>👀 Read the question and all 4 options carefully before choosing…</span><span class="mono">${readPauseSec}s</span>`;
+      }
+    }, 1000);
+  }
 
   function initQ(day, allIn) {
     const state = window.ChemApp.Store.getState();
@@ -15,7 +42,8 @@
     const today = (window.ChemApp.MCQS || []).filter(q => q.day === day);
     const pending = today.filter(q => !(state.quizResults[q.id] && state.quizResults[q.id].correct));
     mcqQueue = (allIn ? today : pending).map(q => q.id);
-    ans = null; qShownAt = Date.now();
+    optionOrders = {};
+    ans = null; readPauseSec = 0; clearReadPause();
   }
 
   function startMock(container) {
@@ -74,21 +102,30 @@
       const curTag = (q && state.quizResults[q.id] && state.quizResults[q.id].lastErrorTag) || Store.ERROR_TAGS[0];
       const letters = ["A","B","C","D"];
       const pct = dayMcqs.length ? Math.round((dayOk / dayMcqs.length) * 100) : 100;
+
+      if (q && ans === null && !readPauseTid && readPauseSec === 0) startReadPause();
+      else if (!q || ans !== null) clearReadPause();
+
+      const ord = q ? getOptionOrder(q) : [];
+
       body = `
         <div class="card">
           <div class="flex-between mb-1">
-            <div><span class="pill pill-primary">Day ${day} Verification Queue</span> <span class="text-sm text-muted">Missed questions loop back until answered accurately!</span></div>
+            <div><span class="pill pill-primary">Day ${day} Verification Queue</span> <span class="text-sm text-muted">Options are shuffled &amp; missed questions loop back!</span></div>
             <span class="mono" style="font-weight:700; color:var(--bg-primary);">${dayOk} / ${dayMcqs.length} Correct</span>
           </div>
           <div class="bar-track mb-2"><div class="bar-fill teal" style="width:${pct}%;"></div></div>
           ${q ? `
             <span class="pill pill-primary mb-1">Day ${q.day}</span>
             <h3 style="font-size:1.16rem; line-height:1.42; margin:8px 0 12px;">${esc(q.q)}</h3>
+            ${ans === null && readPauseSec > 0 ? `<div class="read-pause-banner" id="mcq-read-banner"><span>👀 Read the question and all 4 options carefully before choosing…</span><span class="mono">${readPauseSec}s</span></div>` : ""}
             <div class="option-list">
-              ${q.options.map((op, i) => {
+              ${ord.map((origIdx, dispIdx) => {
+                const op = q.options[origIdx];
                 let cls = "option-btn";
-                if (ans !== null) { if (i === q.ans) cls += " correct"; else if (i === ans) cls += " wrong"; }
-                return `<button class="${cls}" data-ans="${i}" ${ans!==null?'disabled':''}><span class="option-letter">${letters[i]}</span><span>${esc(op)}</span></button>`;
+                if (ans !== null) { if (origIdx === q.ans) cls += " correct"; else if (origIdx === ans) cls += " wrong"; }
+                const dis = ans !== null || readPauseSec > 0;
+                return `<button class="${cls}" data-ans="${origIdx}" ${dis?'disabled':''}><span class="option-letter">${letters[dispIdx]}</span><span>${esc(op)}</span></button>`;
               }).join("")}
             </div>
             ${ans !== null ? `
@@ -97,8 +134,7 @@
                 <div class="mt-1 text-sm">${esc(q.exp)}</div>
                 ${ans !== q.ans ? `<div class="mt-2" style="padding-top:8px; border-top:1px solid rgba(184,50,66,0.2);"><div style="font-size:0.78rem; font-weight:700;">Tag error category:</div><div class="error-tag-bar">${Store.ERROR_TAGS.map(t => `<button class="err-chip ${curTag===t?'selected':''}" data-et="${esc(t)}">${esc(t)}</button>`).join("")}</div></div>` : ""}
               </div>
-              <div class="mt-2" style="text-align:right;"><button class="btn btn-primary" id="btn-mcq-adv">${mcqQueue.length > 1 || ans !== q.ans ? 'Next Question →' : 'Finish Stage 3 →'}</button></div>
-            ` : ""}
+              <div class="mt-2" style="text-align:right;"><button class="btn btn-primary" id="btn-mcq-adv">${mcqQueue.length > 1 || ans !== q.ans ? 'Next Question →' : 'Finish Stage 3 →'}</button></div>` : ""}
           ` : `
             <div style="text-align:center; padding:26px;">
               <h3>🎉 All Day ${day} Exam Questions Mastered!</h3>
@@ -110,6 +146,7 @@
         </div>
       `;
     } else if (mode === "cloze") {
+      clearReadPause();
       const clozes = window.ChemApp.CLOZES || [];
       const c = clozes[cIdx] || clozes[0];
       const total = c.segments.filter(s => s.blank !== undefined).length;
@@ -131,6 +168,7 @@
         </div>
       `;
     } else {
+      clearReadPause();
       if (!mQ.length) startMock(container);
       const answered = Object.keys(mAns).length;
       let sc = 0; if (mSub) mQ.forEach(q => { if (mAns[q.id] === q.ans) sc++; });
@@ -144,7 +182,9 @@
           ${mSub ? `<div class="${pct>=80?'ok-callout':'trap-callout'} mb-2" style="padding:16px; border-radius:12px;"><h3 style="margin:0 0 4px;">Final Score: ${sc}/${mQ.length} (${pct}%)</h3></div>` : ""}
           ${mQ.map((q, i) => {
             const pk = mAns[q.id];
-            return `<div style="border:1px solid var(--border-light); border-radius:12px; padding:13px 15px; margin-bottom:10px; background:#F9FAFD;"><strong style="color:var(--bg-primary);">Q${i+1}. ${esc(q.q)}</strong><div class="option-list" style="margin:8px 0 4px;">${q.options.map((op, oi) => {
+            const ord = getOptionOrder(q);
+            return `<div style="border:1px solid var(--border-light); border-radius:12px; padding:13px 15px; margin-bottom:10px; background:#F9FAFD;"><strong style="color:var(--bg-primary);">Q${i+1}. ${esc(q.q)}</strong><div class="option-list" style="margin:8px 0 4px;">${ord.map(oi => {
+              const op = q.options[oi];
               let cls = "option-btn";
               if (mSub) { if (oi === q.ans) cls += " correct"; else if (oi === pk) cls += " wrong"; }
               const st = (!mSub && pk === oi) ? "border-color:var(--bg-primary); background:var(--bg-primary-soft); font-weight:700;" : "";
@@ -170,8 +210,10 @@
 
     container.querySelectorAll("[data-pm]").forEach(b => b.addEventListener("click", () => { clearT(); mode = b.getAttribute("data-pm"); if (mode==="mcq") initQ(day, false); if (mode==="mock") startMock(container); renderPractice(container); }));
     container.querySelectorAll("[data-ans]").forEach(b => b.addEventListener("click", () => {
+      if (readPauseSec > 0) return;
       const q = (window.ChemApp.MCQS || []).find(x => x.id === mcqQueue[0]); if (!q) return;
       ans = Number(b.getAttribute("data-ans"));
+      clearReadPause();
       Store.recordQuizAnswer(q, ans === q.ans, ans === q.ans ? "" : Store.ERROR_TAGS[0], Date.now() - qShownAt);
       renderPractice(container);
     }));
@@ -183,8 +225,8 @@
     if (adv) adv.addEventListener("click", () => {
       const q = (window.ChemApp.MCQS || []).find(x => x.id === mcqQueue[0]);
       const id = mcqQueue.shift();
-      if (q && ans !== q.ans) mcqQueue.push(id);
-      ans = null; qShownAt = Date.now(); renderPractice(container);
+      if (q && ans !== q.ans) { delete optionOrders[id]; mcqQueue.push(id); }
+      ans = null; readPauseSec = 0; clearReadPause(); renderPractice(container);
     });
     const rep = document.getElementById("btn-rep-q"); if (rep) rep.addEventListener("click", () => { initQ(day, true); renderPractice(container); });
     ["btn-to-stage4","btn-to-stage4-b"].forEach(id => { const b = document.getElementById(id); if (b) b.addEventListener("click", () => window.ChemApp.navigate("writing", { promptId: dayObj.writingIds[0] })); });

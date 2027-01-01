@@ -759,3 +759,17 @@ h1, h2, h3, .font-serif {
   font-size: 0.84rem;
   margin-bottom: 12px;
 }
+
+.read-pause-banner {
+  background: var(--accent-amber-soft);
+  border: 1.5px solid var(--accent-amber);
+  color: #744210;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}

@@ -31,12 +31,16 @@
       mockSubmittedDays: {},
       duelCorrectCount: 0,
       parentFreeMode: false,
+      ptableCheckedOnce: false,
       focusTelemetry: {
         appSwitches: 0,
         awaySeconds: 0,
         pasteAttempts: 0,
         fastCards: 0,
-        cleanClosedBookStages: 0
+        scaffoldsUsed: 0,
+        modelsViewed: 0,
+        cleanClosedBookStages: 0,
+        migratedLegacyFocus: false
       },
       mistakeLog: []
     };
@@ -44,14 +48,25 @@
 
   let state = loadState();
 
+  function migrateFocus(merged, parsed) {
+    merged.focusTelemetry = Object.assign(createDefaultState().focusTelemetry, (parsed && parsed.focusTelemetry) || {});
+    if (parsed && parsed.focusStats && !merged.focusTelemetry.migratedLegacyFocus) {
+      const fs = parsed.focusStats;
+      merged.focusTelemetry.appSwitches += Number(fs.appSwitches || 0);
+      merged.focusTelemetry.awaySeconds += Number(fs.awaySeconds || 0);
+      merged.focusTelemetry.pasteAttempts += Number(fs.pasteAttempts || 0);
+      merged.focusTelemetry.fastCards += Number(fs.fastCards || 0);
+      merged.focusTelemetry.migratedLegacyFocus = true;
+    }
+    return merged;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultState();
       const parsed = JSON.parse(raw);
-      const merged = Object.assign(createDefaultState(), parsed);
-      merged.focusTelemetry = Object.assign(createDefaultState().focusTelemetry, parsed.focusTelemetry || {});
-      return merged;
+      return migrateFocus(Object.assign(createDefaultState(), parsed), parsed);
     } catch (e) {
       return createDefaultState();
     }
@@ -96,6 +111,28 @@
     if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
     state.focusTelemetry.cleanClosedBookStages = (state.focusTelemetry.cleanClosedBookStages || 0) + 1;
     saveState();
+  }
+
+  function recordScaffoldUse(promptId) {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    const d = state.writingDrafts[promptId] || { text: "", score: 0, max: 4 };
+    if (!d.usedScaffold) {
+      d.usedScaffold = true;
+      state.writingDrafts[promptId] = d;
+      state.focusTelemetry.scaffoldsUsed = (state.focusTelemetry.scaffoldsUsed || 0) + 1;
+      saveState();
+    }
+  }
+
+  function recordModelUse(promptId) {
+    if (!state.focusTelemetry) state.focusTelemetry = createDefaultState().focusTelemetry;
+    const d = state.writingDrafts[promptId] || { text: "", score: 0, max: 4 };
+    if (!d.usedModel) {
+      d.usedModel = true;
+      state.writingDrafts[promptId] = d;
+      state.focusTelemetry.modelsViewed = (state.focusTelemetry.modelsViewed || 0) + 1;
+      saveState();
+    }
   }
 
   function getDaySteps(day) {
@@ -216,7 +253,7 @@
   function recordTermReview(id, quality, elapsedMs) {
     const cur = state.termProgress[id] || { status: "new", hits: 0, misses: 0, lastSeen: 0 };
     cur.lastSeen = Date.now();
-    if (quality === "good" && typeof elapsedMs === "number" && elapsedMs < 6000) {
+    if (quality === "good" && typeof elapsedMs === "number" && elapsedMs < 7000) {
       recordFastCard();
     }
     if (quality === "again") {
@@ -284,10 +321,14 @@
       if (r && r.attempts > 0) qAtt++;
       if (r && r.correct) qOk++;
     });
-    const wOk = writing.filter(w => {
+    let wOk = 0, independentEssays = 0;
+    writing.forEach(w => {
       const d = state.writingDrafts[w.id];
-      return d && d.max && (d.score / d.max) >= 0.75;
-    }).length;
+      if (d && d.max && (d.score / d.max) >= 0.75 && !d.hasBanned) {
+        wOk++;
+        if (!d.usedScaffold && !d.usedModel) independentEssays++;
+      }
+    });
 
     const tS = terms.length ? (tMast + tLearn * 0.5) / terms.length : 0;
     const qS = mcqs.length ? qOk / mcqs.length : 0;
@@ -297,7 +338,7 @@
     return {
       pct, termMastered: tMast, termTotal: terms.length,
       mcqCorrect: qOk, mcqAttempted: qAtt, mcqTotal: mcqs.length,
-      writingDone: wOk, writingTotal: writing.length,
+      writingDone: wOk, independentEssays, writingTotal: writing.length,
       unresolvedMistakes: state.mistakeLog.filter(m => !m.resolved).length
     };
   }
@@ -333,8 +374,7 @@
   function importJSON(raw) {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
-    state = Object.assign(createDefaultState(), parsed);
-    state.focusTelemetry = Object.assign(createDefaultState().focusTelemetry, parsed.focusTelemetry || {});
+    state = migrateFocus(Object.assign(createDefaultState(), parsed), parsed);
     ensureActiveDayValid();
     saveState();
   }
@@ -359,9 +399,9 @@
       "Overall Readiness: " + r.pct + "% | Current Unlocked Day: Day " + hiDay + " (Day " + state.activeDay + ": " + curDone + "/4 stages done)",
       "• Key Concepts Mastered: " + r.termMastered + " / " + r.termTotal,
       "• Precision MCQs Correct: " + r.mcqCorrect + " / " + r.mcqTotal + " (" + r.mcqAttempted + " attempted)",
-      "• Structured Explanations Completed (≥75%): " + r.writingDone + " / " + r.writingTotal,
+      "• Structured Explanations Completed (≥75%): " + r.writingDone + " / " + r.writingTotal + " (" + r.independentEssays + " independent w/o scaffold)",
       "• Periodic Table Speed Score: " + (state.ptChallengeScore || 0) + " correct",
-      "• Closed-Book Focus: " + (ft.appSwitches || 0) + " app switch(es) (" + (ft.awaySeconds || 0) + "s away) | Paste blocked: " + (ft.pasteAttempts || 0) + " | Fast cards (<6s): " + (ft.fastCards || 0),
+      "• Closed-Book Focus: " + (ft.appSwitches || 0) + " app switch(es) (" + (ft.awaySeconds || 0) + "s away) | Paste blocked: " + (ft.pasteAttempts || 0) + " | Fast cards (<7s): " + (ft.fastCards || 0) + " | Scaffolds opened: " + (ft.scaffoldsUsed || 0),
       "• Completed Days: " + (doneDays.length ? doneDays.join(", ") : "None yet (working on Day " + state.activeDay + ")"),
       "",
       "--- Topic-by-Topic Mastery ---"
@@ -405,7 +445,7 @@
     getState, saveState, setDayStep, getDaySteps, isDayComplete,
     getHighestUnlockedDay, isDayUnlocked, isStageUnlocked, isViewUnlocked, getNextStageForDay,
     recordLabInteraction, getLabInteractions, setParentFreeMode, ensureActiveDayValid,
-    recordFocusSwitch, recordPasteAttempt, recordFastCard, recordCleanClosedBook,
+    recordFocusSwitch, recordPasteAttempt, recordFastCard, recordCleanClosedBook, recordScaffoldUse, recordModelUse,
     recordTermReview, recordQuizAnswer, updateMistakeTag, logMistake, resolveMistake,
     getOverallReadiness, getTopicBreakdown, exportJSON, importJSON, resetProgress,
     generateParentReportText, speak, toast

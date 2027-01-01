@@ -55,7 +55,21 @@ window.ChemApp.WRITING = [
         ]
       }
     ],
-    "modelAnswer": "On the Periodic Table, the **staircase line** separates **metals on the left** from **non-metals on the right**. Metals lose their outer-shell electrons to form positive ions with a charge equal to their **group number** (so **Strontium** in Group 2 forms **Sr²⁺**), whereas non-metals in Groups 5–7 gain electrons with a charge equal to **Group − 8** (so **Tellurium** in Group 6 forms **Te²⁻**). Finally, the **period number** gives the number of occupied electron shells and the **group number** gives outer-shell electrons—therefore **Potassium** (Period 4, Group 1) has **4 shells** and **1 outer electron** (2,8,8,1)."
+    "modelAnswer": "On the Periodic Table, the **staircase line** separates **metals on the left** from **non-metals on the right**. Metals lose their outer-shell electrons to form positive ions with a charge equal to their **group number** (so **Strontium** in Group 2 forms **Sr²⁺**), whereas non-metals in Groups 5–7 gain electrons with a charge equal to **Group − 8** (so **Tellurium** in Group 6 forms **Te²⁻**). Finally, the **period number** gives the number of occupied electron shells and the **group number** gives outer-shell electrons—therefore **Potassium** (Period 4, Group 1) has **4 shells** and **1 outer electron** (2,8,8,1).",
+    "banned": [
+      {
+        "pat": "=- 8",
+        "warn": "Formula Precision Alert: Write 'Group number − 8' (not '= −8'), e.g. Group 6 → 6 − 8 = 2− (Te²⁻)!"
+      },
+      {
+        "pat": "=-8",
+        "warn": "Formula Precision Alert: Write 'Group number − 8' (not '= −8'), e.g. Group 6 → 6 − 8 = 2− (Te²⁻)!"
+      },
+      {
+        "pat": "= -8",
+        "warn": "Formula Precision Alert: Write 'Group number − 8' (not '= −8'), e.g. Group 6 → 6 − 8 = 2− (Te²⁻)!"
+      }
+    ]
   },
   {
     "id": "w_cl_ram",
@@ -95,8 +109,8 @@ window.ChemApp.WRITING = [
         "patterns": [
           "75",
           "25",
-          "more abundant",
-          "more 35",
+          "35",
+          "37",
           "35.5"
         ]
       }

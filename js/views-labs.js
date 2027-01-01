@@ -165,7 +165,7 @@
             <div class="flex-wrap">
               <span class="pill pill-teal mono">${okRows} / ${LABS.particleRows.length} Verified</span>
               <button class="btn btn-sm btn-primary" id="btn-chk-ptable">Check All 10</button>
-              <button class="btn btn-sm btn-outline" id="btn-fill-ptable">Show Answers</button>
+              <button class="btn btn-sm btn-outline" id="btn-fill-ptable" ${(state.ptableCheckedOnce || state.parentFreeMode) ? "" : "disabled title=\"Fill at least 5 rows and click Check All 10 first\""}>${(state.ptableCheckedOnce || state.parentFreeMode) ? "Show Answers" : "🔒 Check First"}</button>
             </div>
           </div>
           <p class="text-sm text-muted mb-2">Fill in <strong>Protons (p)</strong>, <strong>Neutrons (n)</strong>, and <strong>Electrons (e)</strong> for each atom or ion. Use the Periodic Table rules (protons = Z; neutrons = A − Z; adjust electrons for charge!).</p>
@@ -443,7 +443,7 @@
       Store.toast("Stage 2 complete — Stage 3 unlocked!");
       window.ChemApp.navigate("practice", state.activeDay === 6 ? { mode: "mock" } : { mode: "mcq", filterDay: state.activeDay });
     });
-    container.querySelectorAll("[data-ptz],#btn-chk-ptq,#btn-chk-ptable,#btn-chk-ar,[data-pdi],[data-pdg],[data-npick],[data-eqr],[data-gi],#btn-run-gas,[data-mc],#btn-chk-mcalc,#btn-chk-scales").forEach(el => {
+    container.querySelectorAll("[data-ptz],#btn-chk-ptq,#btn-chk-ar,[data-pdi],[data-pdg],[data-npick],[data-eqr],[data-gi],#btn-run-gas,[data-mc],#btn-chk-mcalc,#btn-chk-scales").forEach(el => {
       el.addEventListener("click", () => { Store.recordLabInteraction(state.activeDay); }, true);
     });
 
@@ -465,6 +465,19 @@
     const chkTab = document.getElementById("btn-chk-ptable");
     if (chkTab) chkTab.addEventListener("click", () => {
       let score = 0;
+      let attempted = 0;
+      LABS.particleRows.forEach(r => {
+        const pv = (container.querySelector(`[data-ptp="${r.id}"]`) || {}).value || "";
+        const nv = (container.querySelector(`[data-ptn="${r.id}"]`) || {}).value || "";
+        const ev = (container.querySelector(`[data-pte="${r.id}"]`) || {}).value || "";
+        if (pv.trim() !== "" || nv.trim() !== "" || ev.trim() !== "") attempted++;
+      });
+      if (!state.parentFreeMode && attempted < 5) {
+        Store.toast(`Try filling at least 5 of the 10 rows first (${attempted}/5 filled)!`);
+        return;
+      }
+      state.ptableCheckedOnce = true;
+      Store.recordLabInteraction(state.activeDay);
       LABS.particleRows.forEach(r => {
         const pv = (container.querySelector(`[data-ptp="${r.id}"]`) || {}).value || "";
         const nv = (container.querySelector(`[data-ptn="${r.id}"]`) || {}).value || "";
